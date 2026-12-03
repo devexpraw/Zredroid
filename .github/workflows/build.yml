@@ -1,4 +1,3 @@
-
 name: Build Zredroid APK
 
 on:
@@ -37,6 +36,12 @@ jobs:
 
       - name: Build Debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug
+
+      - name: Verify APK signing certificate
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
