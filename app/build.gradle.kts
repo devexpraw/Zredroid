@@ -49,4 +49,16 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+
+    // Background task management
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+
+    // Camera
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+
+    // Android lifecycle
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
 }
