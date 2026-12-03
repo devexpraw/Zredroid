@@ -1,3 +1,4 @@
+
 package com.exprawdev.zredroid
 
 import android.Manifest
@@ -103,7 +104,8 @@ class RemoteCameraConsentActivity : Activity() {
             card,
             "This permission allows your linked Parent account to request a remote camera session.",
             14f,
-            MUTED
+            MUTED,
+            false
         )
 
         addText(
@@ -121,7 +123,8 @@ class RemoteCameraConsentActivity : Activity() {
                 "• You can stop an active session from the notification.\n\n" +
                 "• You can revoke this permission at any time.",
             14f,
-            MUTED
+            MUTED,
+            false
         )
 
         statusText = addText(
