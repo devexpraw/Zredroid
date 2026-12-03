@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -15,6 +14,25 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                System.getenv("ZREDROID_RELEASE_STORE_FILE")
+                    ?: "release-keystore.jks"
+            )
+            storePassword = System.getenv("ZREDROID_RELEASE_STORE_PASSWORD")
+            keyAlias = System.getenv("ZREDROID_RELEASE_KEY_ALIAS")
+            keyPassword = System.getenv("ZREDROID_RELEASE_KEY_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
     }
 
     compileOptions {
