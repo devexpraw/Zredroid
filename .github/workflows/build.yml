@@ -26,25 +26,35 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore Debug Keystore
+      - name: Restore permanent release keystore
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.ZREDROID_DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.ZREDROID_RELEASE_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p "$HOME/.android"
-          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          test -n "$RELEASE_KEYSTORE_BASE64"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/zredroid-release.jks"
+          chmod 600 "$RUNNER_TEMP/zredroid-release.jks"
 
-      - name: Build Debug APK
-        run: chmod +x gradlew && ./gradlew assembleDebug
+      - name: Build signed Release APK
+        env:
+          ZREDROID_RELEASE_STORE_FILE: ${{ runner.temp }}/zredroid-release.jks
+          ZREDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ZREDROID_RELEASE_STORE_PASSWORD }}
+          ZREDROID_RELEASE_KEY_ALIAS: ${{ secrets.ZREDROID_RELEASE_KEY_ALIAS }}
+          ZREDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ZREDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          test -n "$ZREDROID_RELEASE_STORE_PASSWORD"
+          test -n "$ZREDROID_RELEASE_KEY_ALIAS"
+          test -n "$ZREDROID_RELEASE_KEY_PASSWORD"
+          chmod +x gradlew
+          ./gradlew assembleRelease
 
       - name: Verify APK signing certificate
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/release/app-release.apk"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --print-certs "$APK"
 
-      - name: Upload APK
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zredroid-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: Zredroid-APK-Release
+          path: app/build/outputs/apk/release/*.apk
