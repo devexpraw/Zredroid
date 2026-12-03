@@ -1,18 +1,21 @@
 package com.exprawdev.zredroid
 
+import android.Manifest
 import android.app.Activity
-import android.os.Bundle
-import android.graphics.Color
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.Manifest
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.OutputStreamWriter
 
 class RemoteCameraConsentActivity : Activity() {
 
@@ -20,6 +23,9 @@ class RemoteCameraConsentActivity : Activity() {
         private const val REQUEST_CAMERA_PERMISSIONS = 4101
         private const val PREFS_NAME = "zredroid"
         private const val CONSENT_KEY = "remote_camera_consent"
+
+        private const val API_URL =
+            "https://zradroid-api.exprawdev.workers.dev/api/remote-camera/consent"
 
         private const val NAVY = 0xFF0B1020.toInt()
         private const val CARD = 0xFF151D32.toInt()
@@ -91,13 +97,7 @@ class RemoteCameraConsentActivity : Activity() {
             )
         )
 
-        addText(
-            card,
-            "Permission and consent",
-            20f,
-            WHITE,
-            true
-        )
+        addText(card, "Permission and consent", 20f, WHITE, true)
 
         addText(
             card,
@@ -226,37 +226,60 @@ class RemoteCameraConsentActivity : Activity() {
     }
 
     private fun saveConsent() {
-        getSharedPreferences(
+        val prefs = getSharedPreferences(
             PREFS_NAME,
             MODE_PRIVATE
-        ).edit()
-            .putBoolean(CONSENT_KEY, true)
-            .apply()
+        )
 
-        statusText.text = "Remote Camera consent is enabled."
-        statusText.setTextColor(CYAN)
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
 
-        val deviceToken = getSharedPreferences(
-            PREFS_NAME,
-            MODE_PRIVATE
-        ).getString("device_token", null)
+        if (deviceToken.isNullOrBlank()) {
+            statusText.text =
+                "Connect this device before enabling Remote Camera."
 
-        if (!deviceToken.isNullOrBlank()) {
-            RemoteCameraWorkScheduler.start(this)
+            statusText.setTextColor(0xFFFF7777.toInt())
+            return
         }
 
-        Toast.makeText(
-            this,
-            "Remote Camera permission enabled",
-            Toast.LENGTH_LONG
-        ).show()
+        statusText.text = "Sending consent to server..."
+        statusText.setTextColor(CYAN)
+
+        sendConsentToServer(deviceToken, true) { success, message ->
+            if (success) {
+                prefs.edit()
+                    .putBoolean(CONSENT_KEY, true)
+                    .apply()
+
+                RemoteCameraWorkScheduler.start(this)
+
+                statusText.text =
+                    "Remote Camera consent is enabled."
+
+                statusText.setTextColor(CYAN)
+
+                Toast.makeText(
+                    this,
+                    "Remote Camera permission enabled",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                statusText.text = message
+                statusText.setTextColor(0xFFFF7777.toInt())
+            }
+        }
     }
 
     private fun revokeConsent() {
-        getSharedPreferences(
+        val prefs = getSharedPreferences(
             PREFS_NAME,
             MODE_PRIVATE
-        ).edit()
+        )
+
+        // Disable local access immediately.
+        prefs.edit()
             .putBoolean(CONSENT_KEY, false)
             .apply()
 
@@ -266,14 +289,132 @@ class RemoteCameraConsentActivity : Activity() {
             Intent(this, RemoteCameraService::class.java)
         )
 
-        statusText.text = "Remote Camera consent has been revoked."
-        statusText.setTextColor(0xFFFF7777.toInt())
+        statusText.text = "Local camera access disabled. Updating server..."
+        statusText.setTextColor(CYAN)
 
-        Toast.makeText(
-            this,
-            "Remote Camera consent revoked",
-            Toast.LENGTH_LONG
-        ).show()
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
+
+        if (deviceToken.isNullOrBlank()) {
+            statusText.text =
+                "Local access disabled, but server revocation could not be sent. Reconnect and retry."
+
+            statusText.setTextColor(0xFFFF7777.toInt())
+            return
+        }
+
+        sendConsentToServer(deviceToken, false) { success, message ->
+            if (success) {
+                statusText.text =
+                    "Remote Camera consent has been revoked on this device and server."
+
+                statusText.setTextColor(CYAN)
+
+                Toast.makeText(
+                    this,
+                    "Remote Camera consent revoked",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                statusText.text =
+                    "Local access disabled. Server revocation failed: $message. Retry when connected."
+
+                statusText.setTextColor(0xFFFF7777.toInt())
+            }
+        }
+    }
+
+    private fun sendConsentToServer(
+        deviceToken: String,
+        enabled: Boolean,
+        callback: (Boolean, String) -> Unit
+    ) {
+        Thread {
+            var connection: HttpURLConnection? = null
+
+            try {
+                connection = URL(API_URL).openConnection()
+                    as HttpURLConnection
+
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.doOutput = true
+
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $deviceToken"
+                )
+
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+
+                val body = JSONObject().apply {
+                    put("enabled", enabled)
+                }
+
+                OutputStreamWriter(
+                    connection.outputStream,
+                    Charsets.UTF_8
+                ).use {
+                    it.write(body.toString())
+                }
+
+                val responseCode = connection.responseCode
+
+                val responseStream =
+                    if (responseCode in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
+
+                val responseText = responseStream
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    ?: ""
+
+                val response = if (responseText.isNotBlank()) {
+                    JSONObject(responseText)
+                } else {
+                    JSONObject()
+                }
+
+                val success =
+                    responseCode in 200..299 &&
+                        response.optBoolean("success", false) &&
+                        response.optBoolean(
+                            "consentEnabled",
+                            !enabled
+                        ) == enabled
+
+                val message = response.optString(
+                    "error",
+                    "Server returned HTTP $responseCode."
+                )
+
+                runOnUiThread {
+                    callback(
+                        success,
+                        if (success) "Success" else message
+                    )
+                }
+
+            } catch (error: Exception) {
+                runOnUiThread {
+                    callback(
+                        false,
+                        error.message ?: "Network connection failed."
+                    )
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun currentStatus(): String {
