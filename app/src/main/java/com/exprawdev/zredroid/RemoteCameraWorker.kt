@@ -1,0 +1,154 @@
+package com.exprawdev.zredroid
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+class RemoteCameraWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    companion object {
+        private const val API_URL =
+            "https://zradroid-api.exprawdev.workers.dev/api/remote-camera/pending-session"
+
+        private const val CHANNEL_ID = "remote_camera_requests"
+        private const val NOTIFICATION_ID = 3001
+    }
+
+    override suspend fun doWork(): Result {
+        val prefs = applicationContext.getSharedPreferences(
+            "zredroid",
+            Context.MODE_PRIVATE
+        )
+
+        val deviceToken = prefs.getString("device_token", null)
+
+        if (deviceToken.isNullOrBlank()) {
+            return Result.success()
+        }
+
+        var connection: HttpURLConnection? = null
+
+        return try {
+            connection = URL(API_URL).openConnection()
+                as HttpURLConnection
+
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            connection.setRequestProperty(
+                "Authorization",
+                "Bearer $deviceToken"
+            )
+
+            val responseCode = connection.responseCode
+
+            if (responseCode == 401 || responseCode == 403) {
+                return Result.failure()
+            }
+
+            if (responseCode !in 200..299) {
+                return Result.retry()
+            }
+
+            val response = connection.inputStream
+                .bufferedReader()
+                .use { it.readText() }
+
+            val json = JSONObject(response)
+
+            if (!json.optBoolean("success")) {
+                return Result.retry()
+            }
+
+            val session = json.optJSONObject("session")
+                ?: return Result.success()
+
+            val sessionId = session.optString("id")
+            val status = session.optString("status")
+
+            if (sessionId.isBlank() || status != "pending") {
+                return Result.success()
+            }
+
+            val lastNotified = prefs.getString(
+                "last_camera_notification_session",
+                null
+            )
+
+            if (lastNotified != sessionId) {
+                showRequestNotification()
+
+                prefs.edit()
+                    .putString(
+                        "last_camera_notification_session",
+                        sessionId
+                    )
+                    .apply()
+            }
+
+            Result.success()
+
+        } catch (error: Exception) {
+            Result.retry()
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun showRequestNotification() {
+        val manager = applicationContext.getSystemService(
+            Context.NOTIFICATION_SERVICE
+        ) as NotificationManager
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Remote Camera Requests",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+
+            manager.createNotificationChannel(channel)
+        }
+
+        val openIntent = Intent(
+            applicationContext,
+            MainActivity::class.java
+        )
+
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            3002,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(
+            applicationContext,
+            CHANNEL_ID
+        )
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("Remote Camera Request")
+            .setContentText(
+                "Open Zredroid to review this camera request."
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+}
