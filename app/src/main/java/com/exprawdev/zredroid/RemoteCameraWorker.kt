@@ -106,26 +106,7 @@ class RemoteCameraWorker(
                 return Result.success()
             }
 
-            val consentStillEnabled = prefs.getBoolean(
-                CONSENT_KEY,
-                false
-            )
-
-            if (!consentStillEnabled) {
-                return Result.success()
-            }
-
-            val cameraStillGranted =
-                applicationContext.checkSelfPermission(
-                    Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
-
-            val microphoneStillGranted =
-                applicationContext.checkSelfPermission(
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-
-            if (!cameraStillGranted || !microphoneStillGranted) {
+            if (!prefs.getBoolean(CONSENT_KEY, false)) {
                 return Result.success()
             }
 
@@ -174,7 +155,7 @@ class RemoteCameraWorker(
 
         val openIntent = Intent(
             applicationContext,
-            MainActivity::class.java
+            RemoteCameraActivity::class.java
         ).apply {
             flags =
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -196,7 +177,7 @@ class RemoteCameraWorker(
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Remote Camera Authorized")
             .setContentText(
-                "Consent is already enabled. Open Zredroid to start the visible camera session."
+                "Tap to open the visible camera session."
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
