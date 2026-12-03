@@ -37,17 +37,10 @@ class RemoteCameraWorker(
             Context.MODE_PRIVATE
         )
 
-        // Check the user's saved consent first.
-        val consentEnabled = prefs.getBoolean(
-            CONSENT_KEY,
-            false
-        )
-
-        if (!consentEnabled) {
+        if (!prefs.getBoolean(CONSENT_KEY, false)) {
             return Result.success()
         }
 
-        // Check that Android permissions are still granted.
         val cameraGranted =
             applicationContext.checkSelfPermission(
                 Manifest.permission.CAMERA
@@ -62,10 +55,7 @@ class RemoteCameraWorker(
             return Result.success()
         }
 
-        val deviceToken = prefs.getString(
-            "device_token",
-            null
-        )
+        val deviceToken = prefs.getString("device_token", null)
 
         if (deviceToken.isNullOrBlank()) {
             return Result.success()
@@ -96,11 +86,11 @@ class RemoteCameraWorker(
                 return Result.retry()
             }
 
-            val response = connection.inputStream
+            val responseText = connection.inputStream
                 .bufferedReader()
                 .use { it.readText() }
 
-            val json = JSONObject(response)
+            val json = JSONObject(responseText)
 
             if (!json.optBoolean("success")) {
                 return Result.retry()
@@ -112,11 +102,10 @@ class RemoteCameraWorker(
             val sessionId = session.optString("id")
             val status = session.optString("status")
 
-            if (sessionId.isBlank() || status != "pending") {
+            if (sessionId.isBlank() || status != "active") {
                 return Result.success()
             }
 
-            // Check consent again before showing a request notification.
             val consentStillEnabled = prefs.getBoolean(
                 CONSENT_KEY,
                 false
@@ -126,13 +115,27 @@ class RemoteCameraWorker(
                 return Result.success()
             }
 
+            val cameraStillGranted =
+                applicationContext.checkSelfPermission(
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+
+            val microphoneStillGranted =
+                applicationContext.checkSelfPermission(
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (!cameraStillGranted || !microphoneStillGranted) {
+                return Result.success()
+            }
+
             val lastNotified = prefs.getString(
                 "last_camera_notification_session",
                 null
             )
 
             if (lastNotified != sessionId) {
-                showRequestNotification()
+                showAuthorizedSessionNotification()
 
                 prefs.edit()
                     .putString(
@@ -151,7 +154,7 @@ class RemoteCameraWorker(
         }
     }
 
-    private fun showRequestNotification() {
+    private fun showAuthorizedSessionNotification() {
         val manager = applicationContext.getSystemService(
             Context.NOTIFICATION_SERVICE
         ) as NotificationManager
@@ -159,11 +162,11 @@ class RemoteCameraWorker(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Remote Camera Requests",
+                "Remote Camera Sessions",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description =
-                    "Notifications for remote camera session requests."
+                    "Notifications for authorized remote camera sessions."
             }
 
             manager.createNotificationChannel(channel)
@@ -191,9 +194,9 @@ class RemoteCameraWorker(
             CHANNEL_ID
         )
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("Remote Camera Request")
+            .setContentTitle("Remote Camera Authorized")
             .setContentText(
-                "A remote camera request is waiting. Open Zredroid."
+                "Consent is already enabled. Open Zredroid to start the visible camera session."
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
