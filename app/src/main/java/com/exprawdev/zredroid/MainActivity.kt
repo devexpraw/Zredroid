@@ -1,3 +1,4 @@
+
 package com.exprawdev.zredroid
 
 import android.app.Activity
@@ -38,6 +39,9 @@ class MainActivity : Activity() {
 
         private const val API_URL =
             "https://zradroid-api.exprawdev.workers.dev/api/pairing/connect"
+
+        private const val DISCONNECT_API_URL =
+            "https://zradroid-api.exprawdev.workers.dev/api/device/disconnect-self"
 
         private const val NAVY = 0xFF0B1020.toInt()
         private const val CARD = 0xFF151D32.toInt()
@@ -404,16 +408,7 @@ class MainActivity : Activity() {
             )
 
             setOnClickListener {
-                auth.signOut()
-
-                GoogleSignIn.getClient(
-                    this@MainActivity,
-                    GoogleSignInOptions.Builder(
-                        GoogleSignInOptions.DEFAULT_SIGN_IN
-                    ).build()
-                ).signOut()
-
-                showWelcomeScreen()
+                disconnectAndSignOut(this)
             }
         }
 
@@ -608,6 +603,143 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun disconnectAndSignOut(button: Button) {
+        val prefs = getSharedPreferences(
+            PREFS_NAME,
+            MODE_PRIVATE
+        )
+
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
+
+        if (deviceToken.isNullOrBlank()) {
+            finishLocalSignOut()
+            return
+        }
+
+        button.isEnabled = false
+        button.text = "Disconnecting..."
+
+        statusText.text =
+            "Disconnecting this device from Zradroid..."
+
+        statusText.setTextColor(MUTED)
+
+        executor.execute {
+            var success = false
+            var errorMessage = "Unable to disconnect device."
+
+            try {
+                val connection =
+                    URL(DISCONNECT_API_URL).openConnection()
+                        as HttpURLConnection
+
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $deviceToken"
+                )
+
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+
+                val responseCode =
+                    connection.responseCode
+
+                val stream =
+                    if (responseCode in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
+
+                val response = stream?.bufferedReader()?.use {
+                    it.readText()
+                } ?: ""
+
+                connection.disconnect()
+
+                val json = JSONObject(response)
+
+                success =
+                    responseCode in 200..299 &&
+                    json.optBoolean("success")
+
+                if (!success) {
+                    errorMessage = json.optString(
+                        "error",
+                        errorMessage
+                    )
+                }
+
+            } catch (e: Exception) {
+                errorMessage =
+                    e.localizedMessage
+                        ?: "Network error. Try again."
+            }
+
+            runOnUiThread {
+                if (success) {
+                    finishLocalSignOut()
+                } else {
+                    button.isEnabled = true
+                    button.text = "Sign Out"
+
+                    statusText.text = errorMessage
+                    statusText.setTextColor(
+                        0xFFFF7777.toInt()
+                    )
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Disconnect failed. Device is still connected.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun finishLocalSignOut() {
+        RemoteCameraWorkScheduler.stop(this)
+
+        val prefs = getSharedPreferences(
+            PREFS_NAME,
+            MODE_PRIVATE
+        )
+
+        prefs.edit()
+            .remove("device_id")
+            .remove("device_token")
+            .remove("device_name")
+            .putBoolean("remote_camera_consent", false)
+            .apply()
+
+        auth.signOut()
+
+        GoogleSignIn.getClient(
+            this,
+            GoogleSignInOptions.Builder(
+                GoogleSignInOptions.DEFAULT_SIGN_IN
+            ).build()
+        ).signOut()
+
+        showWelcomeScreen()
+
+        Toast.makeText(
+            this,
+            "Device disconnected. Sign in and pair again to reconnect.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun showConnectionError(message: String) {
