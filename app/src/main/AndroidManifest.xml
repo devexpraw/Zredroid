@@ -35,6 +35,10 @@
         </activity>
 
         <activity
+            android:name=".PermissionSetupActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".LocationSharingActivity"
             android:exported="false" />
 
