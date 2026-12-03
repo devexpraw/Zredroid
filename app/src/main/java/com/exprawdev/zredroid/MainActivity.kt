@@ -340,6 +340,37 @@ class MainActivity : Activity() {
             }
         )
 
+        // Location sharing settings button.
+        val locationSharingButton = Button(this).apply {
+            text = "Location Sharing"
+            isAllCaps = false
+            setTextColor(WHITE)
+
+            background = roundedBackground(
+                intArrayOf(CARD, CARD),
+                14
+            )
+
+            setOnClickListener {
+                startActivity(
+                    android.content.Intent(
+                        this@MainActivity,
+                        LocationSharingActivity::class.java
+                    )
+                )
+            }
+        }
+
+        contentLayout.addView(
+            locationSharingButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            ).apply {
+                topMargin = dp(12)
+            }
+        )
+
         val signOut = Button(this).apply {
             text = "Sign Out"
             isAllCaps = false
