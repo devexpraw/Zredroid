@@ -1,7 +1,7 @@
-
 package com.exprawdev.zredroid
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -583,6 +583,8 @@ class MainActivity : Activity() {
                                 Toast.LENGTH_LONG
                             ).show()
 
+                            showLocationSetupDialog()
+
                         } else {
                             showConnectionError(
                                 json.optString(
@@ -603,6 +605,28 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showLocationSetupDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Enable Location Sharing?")
+            .setMessage(
+                "Your device is now connected to Zradroid.\n\n" +
+                "Would you like to configure location sharing? " +
+                "Your location will only be shared after you " +
+                "enable the feature and grant the required permissions."
+            )
+            .setPositiveButton("Set Up Location") { _, _ ->
+                startActivity(
+                    Intent(
+                        this@MainActivity,
+                        LocationSharingActivity::class.java
+                    )
+                )
+            }
+            .setNegativeButton("Later", null)
+            .setCancelable(false)
+            .show()
     }
 
     private fun disconnectAndSignOut(button: Button) {
