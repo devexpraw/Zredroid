@@ -55,13 +55,22 @@ class MainActivity : Activity() {
 
         auth = FirebaseAuth.getInstance()
 
-        // Restart periodic checking for an already connected device.
-        val savedToken = getSharedPreferences(
+        val prefs = getSharedPreferences(
             "zredroid",
             MODE_PRIVATE
-        ).getString("device_token", null)
+        )
 
-        if (!savedToken.isNullOrBlank()) {
+        val savedToken = prefs.getString(
+            "device_token",
+            null
+        )
+
+        val cameraConsent = prefs.getBoolean(
+            "remote_camera_consent",
+            false
+        )
+
+        if (!savedToken.isNullOrBlank() && cameraConsent) {
             RemoteCameraWorkScheduler.start(this)
         }
 
@@ -69,6 +78,31 @@ class MainActivity : Activity() {
             showConnectionScreen()
         } else {
             showWelcomeScreen()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        val prefs = getSharedPreferences(
+            "zredroid",
+            MODE_PRIVATE
+        )
+
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
+
+        val cameraConsent = prefs.getBoolean(
+            "remote_camera_consent",
+            false
+        )
+
+        if (!deviceToken.isNullOrBlank() && cameraConsent) {
+            RemoteCameraWorkScheduler.start(this)
+        } else {
+            RemoteCameraWorkScheduler.stop(this)
         }
     }
 
@@ -96,6 +130,7 @@ class MainActivity : Activity() {
 
         addLogo()
         addText("ZREDROID", 27f, WHITE, true)
+
         addText(
             "Your device connection companion",
             14f,
@@ -129,10 +164,12 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             isAllCaps = false
             setTextColor(NAVY)
+
             background = roundedBackground(
                 intArrayOf(CYAN, 0xFF8CECF2.toInt()),
                 14
             )
+
             setOnClickListener {
                 startGoogleSignIn()
             }
@@ -194,7 +231,11 @@ class MainActivity : Activity() {
             setTextColor(WHITE)
             setHintTextColor(MUTED)
             inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(6))
+
+            filters = arrayOf(
+                InputFilter.LengthFilter(6)
+            )
+
             background = roundedBackground(
                 intArrayOf(
                     0xFF202B43.toInt(),
@@ -202,6 +243,7 @@ class MainActivity : Activity() {
                 ),
                 14
             )
+
             setPadding(
                 dp(12),
                 dp(12),
@@ -227,10 +269,12 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             isAllCaps = false
             setTextColor(NAVY)
+
             background = roundedBackground(
                 intArrayOf(CYAN, 0xFF8CECF2.toInt()),
                 14
             )
+
             setOnClickListener {
                 connectDevice()
             }
@@ -265,10 +309,42 @@ class MainActivity : Activity() {
             connectButton.text = "Connect Another Device"
         }
 
+        // Remote Camera consent settings button.
+        val remoteCameraButton = Button(this).apply {
+            text = "Remote Camera Permissions"
+            isAllCaps = false
+            setTextColor(WHITE)
+
+            background = roundedBackground(
+                intArrayOf(CARD, CARD),
+                14
+            )
+
+            setOnClickListener {
+                startActivity(
+                    android.content.Intent(
+                        this@MainActivity,
+                        RemoteCameraConsentActivity::class.java
+                    )
+                )
+            }
+        }
+
+        contentLayout.addView(
+            remoteCameraButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            ).apply {
+                topMargin = dp(12)
+            }
+        )
+
         val signOut = Button(this).apply {
             text = "Sign Out"
             isAllCaps = false
             setTextColor(WHITE)
+
             background = roundedBackground(
                 intArrayOf(CARD, CARD),
                 14
@@ -433,10 +509,16 @@ class MainActivity : Activity() {
                                 )
                                 .apply()
 
-                            // Start periodic remote camera request checks.
-                            RemoteCameraWorkScheduler.start(
-                                this@MainActivity
+                            val cameraConsent = prefs.getBoolean(
+                                "remote_camera_consent",
+                                false
                             )
+
+                            if (cameraConsent) {
+                                RemoteCameraWorkScheduler.start(
+                                    this@MainActivity
+                                )
+                            }
 
                             statusText.text =
                                 "Device connected successfully!"
