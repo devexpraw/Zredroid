@@ -53,8 +53,9 @@ dependencies {
 
     // AndroidX
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-ktx:1.10.0")
 
-    // Java API compatibility for older Android versions
+    // Java API compatibility
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 
     // Background task management
