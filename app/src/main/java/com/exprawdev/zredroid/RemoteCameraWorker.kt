@@ -1,10 +1,12 @@
 package com.exprawdev.zredroid
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -22,17 +24,48 @@ class RemoteCameraWorker(
         private const val API_URL =
             "https://zradroid-api.exprawdev.workers.dev/api/remote-camera/pending-session"
 
+        private const val PREFS_NAME = "zredroid"
+        private const val CONSENT_KEY = "remote_camera_consent"
+
         private const val CHANNEL_ID = "remote_camera_requests"
         private const val NOTIFICATION_ID = 3001
     }
 
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             Context.MODE_PRIVATE
         )
 
-        val deviceToken = prefs.getString("device_token", null)
+        // Check the user's saved consent first.
+        val consentEnabled = prefs.getBoolean(
+            CONSENT_KEY,
+            false
+        )
+
+        if (!consentEnabled) {
+            return Result.success()
+        }
+
+        // Check that Android permissions are still granted.
+        val cameraGranted =
+            applicationContext.checkSelfPermission(
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+
+        val microphoneGranted =
+            applicationContext.checkSelfPermission(
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+
+        if (!cameraGranted || !microphoneGranted) {
+            return Result.success()
+        }
+
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
 
         if (deviceToken.isNullOrBlank()) {
             return Result.success()
@@ -47,6 +80,7 @@ class RemoteCameraWorker(
             connection.requestMethod = "GET"
             connection.connectTimeout = 15000
             connection.readTimeout = 15000
+
             connection.setRequestProperty(
                 "Authorization",
                 "Bearer $deviceToken"
@@ -79,6 +113,16 @@ class RemoteCameraWorker(
             val status = session.optString("status")
 
             if (sessionId.isBlank() || status != "pending") {
+                return Result.success()
+            }
+
+            // Check consent again before showing a request notification.
+            val consentStillEnabled = prefs.getBoolean(
+                CONSENT_KEY,
+                false
+            )
+
+            if (!consentStillEnabled) {
                 return Result.success()
             }
 
@@ -117,7 +161,10 @@ class RemoteCameraWorker(
                 CHANNEL_ID,
                 "Remote Camera Requests",
                 NotificationManager.IMPORTANCE_HIGH
-            )
+            ).apply {
+                description =
+                    "Notifications for remote camera session requests."
+            }
 
             manager.createNotificationChannel(channel)
         }
@@ -125,7 +172,11 @@ class RemoteCameraWorker(
         val openIntent = Intent(
             applicationContext,
             MainActivity::class.java
-        )
+        ).apply {
+            flags =
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
 
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
@@ -142,13 +193,16 @@ class RemoteCameraWorker(
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Remote Camera Request")
             .setContentText(
-                "Open Zredroid to review this camera request."
+                "A remote camera request is waiting. Open Zredroid."
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
 
-        manager.notify(NOTIFICATION_ID, notification)
+        manager.notify(
+            NOTIFICATION_ID,
+            notification
+        )
     }
 }
