@@ -1,4 +1,3 @@
-
 package com.exprawdev.zredroid
 
 import android.app.Activity
@@ -9,12 +8,10 @@ import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
 import android.os.Build
 import android.view.Gravity
-import android.view.View
-import android.view.inputmethod.InputMethodManager
-import android.content.Context
 import android.text.InputFilter
 import android.text.InputType
 import android.widget.*
+import android.content.Intent
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -48,6 +45,10 @@ class MainActivity : Activity() {
         private const val PURPLE = 0xFF9274FF.toInt()
         private const val WHITE = 0xFFF4F7FF.toInt()
         private const val MUTED = 0xFF9AA8C2.toInt()
+
+        private const val PREFS_NAME = "zredroid"
+        private const val PERMISSION_SETUP_KEY =
+            "permission_setup_completed"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +57,7 @@ class MainActivity : Activity() {
         auth = FirebaseAuth.getInstance()
 
         val prefs = getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             MODE_PRIVATE
         )
 
@@ -75,7 +76,7 @@ class MainActivity : Activity() {
         }
 
         if (auth.currentUser != null) {
-            showConnectionScreen()
+            showPostLoginScreen()
         } else {
             showWelcomeScreen()
         }
@@ -85,7 +86,7 @@ class MainActivity : Activity() {
         super.onResume()
 
         val prefs = getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             MODE_PRIVATE
         )
 
@@ -103,6 +104,29 @@ class MainActivity : Activity() {
             RemoteCameraWorkScheduler.start(this)
         } else {
             RemoteCameraWorkScheduler.stop(this)
+        }
+    }
+
+    private fun showPostLoginScreen() {
+        showConnectionScreen()
+
+        val prefs = getSharedPreferences(
+            PREFS_NAME,
+            MODE_PRIVATE
+        )
+
+        val setupCompleted = prefs.getBoolean(
+            PERMISSION_SETUP_KEY,
+            false
+        )
+
+        if (!setupCompleted) {
+            startActivity(
+                Intent(
+                    this,
+                    PermissionSetupActivity::class.java
+                )
+            )
         }
     }
 
@@ -292,7 +316,7 @@ class MainActivity : Activity() {
         )
 
         val prefs = getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             MODE_PRIVATE
         )
 
@@ -309,7 +333,6 @@ class MainActivity : Activity() {
             connectButton.text = "Connect Another Device"
         }
 
-        // Remote Camera consent settings button.
         val remoteCameraButton = Button(this).apply {
             text = "Remote Camera Permissions"
             isAllCaps = false
@@ -322,7 +345,7 @@ class MainActivity : Activity() {
 
             setOnClickListener {
                 startActivity(
-                    android.content.Intent(
+                    Intent(
                         this@MainActivity,
                         RemoteCameraConsentActivity::class.java
                     )
@@ -340,7 +363,6 @@ class MainActivity : Activity() {
             }
         )
 
-        // Location sharing settings button.
         val locationSharingButton = Button(this).apply {
             text = "Location Sharing"
             isAllCaps = false
@@ -353,7 +375,7 @@ class MainActivity : Activity() {
 
             setOnClickListener {
                 startActivity(
-                    android.content.Intent(
+                    Intent(
                         this@MainActivity,
                         LocationSharingActivity::class.java
                     )
@@ -521,7 +543,7 @@ class MainActivity : Activity() {
                         ) {
                             val prefs =
                                 getSharedPreferences(
-                                    "zredroid",
+                                    PREFS_NAME,
                                     MODE_PRIVATE
                                 )
 
@@ -624,7 +646,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
-        data: android.content.Intent?
+        data: Intent?
     ) {
         super.onActivityResult(
             requestCode,
@@ -651,7 +673,7 @@ class MainActivity : Activity() {
                 .addOnCompleteListener(this) { result ->
 
                     if (result.isSuccessful) {
-                        showConnectionScreen()
+                        showPostLoginScreen()
 
                         Toast.makeText(
                             this,
@@ -681,7 +703,7 @@ class MainActivity : Activity() {
 
     private fun updateLoginState() {
         if (auth.currentUser != null) {
-            showConnectionScreen()
+            showPostLoginScreen()
         }
     }
 
