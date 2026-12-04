@@ -1,3 +1,4 @@
+
 package com.exprawdev.zredroid
 
 import android.Manifest
@@ -15,6 +16,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -25,11 +27,16 @@ import java.util.concurrent.Executors
 class ChildLocationService : Service() {
 
     companion object {
+        private const val TAG = "ZredroidLocation"
         private const val CHANNEL_ID = "zredroid_location"
         private const val NOTIFICATION_ID = 2101
 
         private const val API_URL =
             "https://zradroid-api.exprawdev.workers.dev/api/location"
+
+        private const val LOCATION_INTERVAL = 60_000L
+        private const val LOCATION_DISTANCE = 25f
+        private const val MAX_LAST_LOCATION_AGE = 5 * 60 * 1000L
 
         fun start(context: Context) {
             val intent = Intent(
@@ -53,7 +60,8 @@ class ChildLocationService : Service() {
 
     private lateinit var locationManager: LocationManager
 
-    private val networkExecutor = Executors.newSingleThreadExecutor()
+    private val networkExecutor =
+        Executors.newSingleThreadExecutor()
 
     private var locationListener: LocationListener? = null
 
@@ -130,38 +138,46 @@ class ChildLocationService : Service() {
             return
         }
 
-        locationListener = object : LocationListener {
-
-            override fun onLocationChanged(location: Location) {
-                sendLocation(location)
-            }
-
-            @Deprecated("Deprecated by Android")
-            override fun onStatusChanged(
-                provider: String?,
-                status: Int,
-                extras: Bundle?
-            ) {
-            }
-
-            override fun onProviderEnabled(provider: String) {
-            }
-
-            override fun onProviderDisabled(provider: String) {
-            }
-        }
-
         try {
+            sendRecentLastKnownLocation()
+
+            val listener = object : LocationListener {
+
+                override fun onLocationChanged(location: Location) {
+                    sendLocation(location)
+                }
+
+                @Deprecated("Deprecated by Android")
+                override fun onStatusChanged(
+                    provider: String?,
+                    status: Int,
+                    extras: Bundle?
+                ) {
+                }
+
+                override fun onProviderEnabled(provider: String) {
+                }
+
+                override fun onProviderDisabled(provider: String) {
+                }
+            }
+
+            locationListener = listener
+
+            var providerAvailable = false
+
             if (locationManager.isProviderEnabled(
                     LocationManager.GPS_PROVIDER
                 )
             ) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    60_000L,
-                    25f,
-                    locationListener!!
+                    LOCATION_INTERVAL,
+                    LOCATION_DISTANCE,
+                    listener
                 )
+
+                providerAvailable = true
             }
 
             if (locationManager.isProviderEnabled(
@@ -170,13 +186,58 @@ class ChildLocationService : Service() {
             ) {
                 locationManager.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    60_000L,
-                    25f,
-                    locationListener!!
+                    LOCATION_INTERVAL,
+                    LOCATION_DISTANCE,
+                    listener
                 )
+
+                providerAvailable = true
             }
-        } catch (_: SecurityException) {
+
+            if (!providerAvailable) {
+                Log.w(TAG, "No location provider is enabled.")
+            }
+
+        } catch (error: SecurityException) {
+            Log.e(TAG, "Location permission error.", error)
             stopSelf()
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to start location updates.", error)
+            stopSelf()
+        }
+    }
+
+    private fun sendRecentLastKnownLocation() {
+        if (!hasLocationPermission()) return
+
+        try {
+            val now = System.currentTimeMillis()
+
+            val locations = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER
+            ).mapNotNull { provider ->
+                try {
+                    locationManager.getLastKnownLocation(provider)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            val recentLocation = locations
+                .filter {
+                    it.time > 0 &&
+                    now - it.time <= MAX_LAST_LOCATION_AGE &&
+                    it.time <= now + 60_000L
+                }
+                .maxByOrNull { it.time }
+
+            if (recentLocation != null) {
+                sendLocation(recentLocation)
+            }
+
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not get last known location.", error)
         }
     }
 
@@ -190,6 +251,14 @@ class ChildLocationService : Service() {
             "device_token",
             null
         ) ?: return
+
+        if (deviceToken.isBlank()) return
+
+        val recordedAt = try {
+            Instant.ofEpochMilli(location.time).toString()
+        } catch (_: Exception) {
+            Instant.now().toString()
+        }
 
         networkExecutor.execute {
             var connection: HttpURLConnection? = null
@@ -217,19 +286,40 @@ class ChildLocationService : Service() {
                     put("latitude", location.latitude)
                     put("longitude", location.longitude)
                     put("accuracy", location.accuracy.toDouble())
-                    put("recordedAt", Instant.now().toString())
+                    put("recordedAt", recordedAt)
                 }
 
                 connection.outputStream.use { output ->
                     output.write(
                         body.toString().toByteArray(Charsets.UTF_8)
                     )
+                    output.flush()
                 }
 
-                connection.responseCode
+                val responseCode = connection.responseCode
 
-            } catch (_: Exception) {
-                // The next GPS update will retry automatically.
+                if (responseCode in 200..299) {
+                    connection.inputStream?.use {
+                        it.readBytes()
+                    }
+
+                    Log.d(
+                        TAG,
+                        "Location successfully sent. HTTP $responseCode"
+                    )
+                } else {
+                    connection.errorStream?.use {
+                        it.readBytes()
+                    }
+
+                    Log.w(
+                        TAG,
+                        "Location rejected by server. HTTP $responseCode"
+                    )
+                }
+
+            } catch (error: Exception) {
+                Log.e(TAG, "Failed to send location.", error)
             } finally {
                 connection?.disconnect()
             }
