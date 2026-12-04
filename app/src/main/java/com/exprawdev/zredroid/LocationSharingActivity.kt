@@ -2,10 +2,15 @@ package com.exprawdev.zredroid
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -21,16 +26,45 @@ class LocationSharingActivity : Activity() {
         private const val CYAN = 0xFF35D6E8.toInt()
         private const val WHITE = 0xFFF4F7FF.toInt()
         private const val MUTED = 0xFF9AA8C2.toInt()
+        private const val RED = 0xFFFF7777.toInt()
+
+        private const val PREFS_NAME = "zredroid"
+        private const val ENABLED_KEY = "location_sharing_enabled"
     }
 
     private lateinit var statusText: TextView
     private lateinit var actionButton: Button
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                refreshState()
+                handler.postDelayed(this, 3000L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         buildScreen()
         refreshState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        refreshState()
+
+        handler.removeCallbacks(refreshRunnable)
+        handler.postDelayed(refreshRunnable, 3000L)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onPause()
     }
 
     private fun buildScreen() {
@@ -49,15 +83,12 @@ class LocationSharingActivity : Activity() {
             textSize = 23f
             setTextColor(WHITE)
             gravity = Gravity.CENTER
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTypeface(null, Typeface.BOLD)
         }
 
         root.addView(
             title,
-            LinearLayout.LayoutParams(
-                -1,
-                -2
-            ).apply {
+            LinearLayout.LayoutParams(-1, -2).apply {
                 bottomMargin = 24
             }
         )
@@ -65,7 +96,7 @@ class LocationSharingActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(22, 24, 22, 24)
-            setBackgroundColor(CARD)
+            background = roundedBackground(CARD, 20)
         }
 
         val explanation = TextView(this).apply {
@@ -95,7 +126,7 @@ class LocationSharingActivity : Activity() {
             text = "Enable Location Sharing"
             isAllCaps = false
             setTextColor(NAVY)
-            setBackgroundColor(CYAN)
+            background = roundedBackground(CYAN, 14)
 
             setOnClickListener {
                 toggleLocationSharing()
@@ -116,29 +147,25 @@ class LocationSharingActivity : Activity() {
     }
 
     private fun toggleLocationSharing() {
-        val prefs = getSharedPreferences(
-            "zredroid",
-            MODE_PRIVATE
-        )
-
-        val enabled = prefs.getBoolean(
-            "location_sharing_enabled",
-            false
-        )
-
-        if (enabled) {
+        if (isLocationServiceRunning()) {
             ChildLocationService.stop(this)
 
-            prefs.edit()
-                .putBoolean(
-                    "location_sharing_enabled",
-                    false
-                )
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(ENABLED_KEY, false)
                 .apply()
 
-            refreshState()
+            handler.postDelayed({
+                refreshState()
+            }, 500L)
+
             return
         }
+
+        val prefs = getSharedPreferences(
+            PREFS_NAME,
+            MODE_PRIVATE
+        )
 
         val deviceToken = prefs.getString(
             "device_token",
@@ -148,6 +175,7 @@ class LocationSharingActivity : Activity() {
         if (deviceToken.isNullOrBlank()) {
             statusText.text =
                 "Connect this device to Zradroid before sharing location."
+            statusText.setTextColor(RED)
             return
         }
 
@@ -199,71 +227,157 @@ class LocationSharingActivity : Activity() {
 
         if (requestCode != REQUEST_LOCATION) return
 
-        val hasLocation =
-            checkSelfPermission(
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+        val hasLocation = hasLocationPermission()
 
-        val hasNotification =
-            Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasLocation && hasNotification) {
+        if (hasLocation) {
             enableLocationSharing()
         } else {
             statusText.text =
-                "Location and notification permissions are required to enable sharing."
+                "Location permission is required to share GPS location."
+
+            statusText.setTextColor(RED)
+            refreshState()
         }
     }
 
+    private fun hasLocationPermission(): Boolean {
+        val fine = checkSelfPermission(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val coarse = checkSelfPermission(
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        return fine || coarse
+    }
+
     private fun enableLocationSharing() {
+        if (!hasLocationPermission()) {
+            statusText.text =
+                "Grant location permission before enabling sharing."
+            statusText.setTextColor(RED)
+            return
+        }
+
         val prefs = getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             MODE_PRIVATE
         )
 
-        prefs.edit()
-            .putBoolean(
-                "location_sharing_enabled",
-                true
-            )
-            .apply()
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        )
 
-        ChildLocationService.start(this)
+        if (deviceToken.isNullOrBlank()) {
+            statusText.text =
+                "Connect this device to Zradroid before sharing location."
+            statusText.setTextColor(RED)
+            return
+        }
 
-        refreshState()
+        try {
+            ChildLocationService.start(this)
+
+            statusText.text = "Starting location service..."
+            statusText.setTextColor(MUTED)
+
+            handler.postDelayed({
+                refreshState()
+            }, 1000L)
+
+        } catch (e: Exception) {
+            statusText.text =
+                "Unable to start location service: ${e.localizedMessage}"
+            statusText.setTextColor(RED)
+        }
+    }
+
+    private fun isLocationServiceRunning(): Boolean {
+        val manager = getSystemService(
+            Context.ACTIVITY_SERVICE
+        ) as ActivityManager
+
+        @Suppress("DEPRECATION")
+        val runningServices = manager.getRunningServices(
+            Int.MAX_VALUE
+        )
+
+        return runningServices.any {
+            it.service.className ==
+                ChildLocationService::class.java.name
+        }
     }
 
     private fun refreshState() {
         val prefs = getSharedPreferences(
-            "zredroid",
+            PREFS_NAME,
             MODE_PRIVATE
         )
 
-        val enabled = prefs.getBoolean(
-            "location_sharing_enabled",
+        val serviceRunning = isLocationServiceRunning()
+        val savedEnabled = prefs.getBoolean(
+            ENABLED_KEY,
             false
         )
 
-        statusText.text = if (enabled) {
-            "Location sharing is enabled."
-        } else {
-            "Location sharing is currently disabled."
+        val hasLocation = hasLocationPermission()
+
+        if (!serviceRunning && savedEnabled) {
+            prefs.edit()
+                .putBoolean(ENABLED_KEY, false)
+                .apply()
         }
 
-        statusText.setTextColor(
-            if (enabled) CYAN else MUTED
-        )
+        when {
+            serviceRunning && hasLocation -> {
+                statusText.text =
+                    "Location sharing is active. GPS service is running."
 
-        actionButton.text = if (enabled) {
-            "Stop Location Sharing"
-        } else {
-            "Enable Location Sharing"
+                statusText.setTextColor(CYAN)
+                actionButton.text = "Stop Location Sharing"
+            }
+
+            serviceRunning -> {
+                statusText.text =
+                    "Location service is running, but location permission is missing."
+
+                statusText.setTextColor(RED)
+                actionButton.text = "Stop Location Sharing"
+            }
+
+            !hasLocation -> {
+                statusText.text =
+                    "Location sharing is disabled. Location permission is not granted."
+
+                statusText.setTextColor(MUTED)
+                actionButton.text = "Enable Location Sharing"
+            }
+
+            else -> {
+                statusText.text =
+                    "Location sharing is currently stopped."
+
+                statusText.setTextColor(MUTED)
+                actionButton.text = "Enable Location Sharing"
+            }
         }
+    }
+
+    private fun roundedBackground(
+        color: Int,
+        radius: Int
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat() *
+                resources.displayMetrics.density
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onDestroy()
     }
 }
