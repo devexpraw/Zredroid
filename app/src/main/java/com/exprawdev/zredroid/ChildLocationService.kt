@@ -15,7 +15,9 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -31,12 +33,20 @@ class ChildLocationService : Service() {
         private const val CHANNEL_ID = "zredroid_location"
         private const val NOTIFICATION_ID = 2101
 
-        private const val API_URL =
-            "https://zradroid-api.exprawdev.workers.dev/api/location"
+        private const val API_BASE_URL =
+            "https://zradroid-api.exprawdev.workers.dev"
+
+        private const val LOCATION_API =
+            "$API_BASE_URL/api/location"
+
+        private const val HEARTBEAT_API =
+            "$API_BASE_URL/api/device/heartbeat"
 
         private const val LOCATION_INTERVAL = 60_000L
         private const val LOCATION_DISTANCE = 25f
         private const val MAX_LAST_LOCATION_AGE = 5 * 60 * 1000L
+
+        private const val HEARTBEAT_INTERVAL = 60_000L
 
         fun start(context: Context) {
             val intent = Intent(
@@ -63,7 +73,21 @@ class ChildLocationService : Service() {
     private val networkExecutor =
         Executors.newSingleThreadExecutor()
 
+    private val heartbeatHandler =
+        Handler(Looper.getMainLooper())
+
     private var locationListener: LocationListener? = null
+
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            sendHeartbeat()
+
+            heartbeatHandler.postDelayed(
+                this,
+                HEARTBEAT_INTERVAL
+            )
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -115,6 +139,7 @@ class ChildLocationService : Service() {
             )
         }
 
+        startHeartbeat()
         startLocationUpdates()
 
         return START_STICKY
@@ -131,6 +156,96 @@ class ChildLocationService : Service() {
 
         return fine || coarse
     }
+
+    // ==========================================
+    // DEVICE HEARTBEAT
+    // ==========================================
+
+    private fun startHeartbeat() {
+        heartbeatHandler.removeCallbacks(heartbeatRunnable)
+
+        // Send immediately when the service starts.
+        sendHeartbeat()
+
+        // Continue sending every 60 seconds.
+        heartbeatHandler.postDelayed(
+            heartbeatRunnable,
+            HEARTBEAT_INTERVAL
+        )
+    }
+
+    private fun sendHeartbeat() {
+        val prefs = getSharedPreferences(
+            "zredroid",
+            MODE_PRIVATE
+        )
+
+        val deviceToken = prefs.getString(
+            "device_token",
+            null
+        ) ?: return
+
+        if (deviceToken.isBlank()) return
+
+        networkExecutor.execute {
+            var connection: HttpURLConnection? = null
+
+            try {
+                connection = URL(HEARTBEAT_API)
+                    .openConnection() as HttpURLConnection
+
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.doOutput = false
+
+                connection.setRequestProperty(
+                    "Authorization",
+                    "Bearer $deviceToken"
+                )
+
+                connection.setRequestProperty(
+                    "Accept",
+                    "application/json"
+                )
+
+                val responseCode = connection.responseCode
+
+                if (responseCode in 200..299) {
+                    connection.inputStream?.use {
+                        it.readBytes()
+                    }
+
+                    Log.d(
+                        TAG,
+                        "Heartbeat successfully sent. HTTP $responseCode"
+                    )
+                } else {
+                    connection.errorStream?.use {
+                        it.readBytes()
+                    }
+
+                    Log.w(
+                        TAG,
+                        "Heartbeat rejected. HTTP $responseCode"
+                    )
+                }
+
+            } catch (error: Exception) {
+                Log.e(
+                    TAG,
+                    "Failed to send heartbeat.",
+                    error
+                )
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    // ==========================================
+    // LOCATION TRACKING
+    // ==========================================
 
     private fun startLocationUpdates() {
         if (!hasLocationPermission()) {
@@ -264,7 +379,7 @@ class ChildLocationService : Service() {
             var connection: HttpURLConnection? = null
 
             try {
-                connection = URL(API_URL)
+                connection = URL(LOCATION_API)
                     .openConnection() as HttpURLConnection
 
                 connection.requestMethod = "POST"
@@ -326,6 +441,10 @@ class ChildLocationService : Service() {
         }
     }
 
+    // ==========================================
+    // NOTIFICATION
+    // ==========================================
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -360,7 +479,13 @@ class ChildLocationService : Service() {
             .build()
     }
 
+    // ==========================================
+    // SERVICE LIFECYCLE
+    // ==========================================
+
     override fun onDestroy() {
+        heartbeatHandler.removeCallbacks(heartbeatRunnable)
+
         locationListener?.let {
             locationManager.removeUpdates(it)
         }
